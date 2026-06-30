@@ -1,0 +1,12 @@
+# .worktreeinclude — archivos GITIGNORED que un worktree necesita (los copia w.sh / el SessionStart).
+# `git worktree` solo trae lo TRACKEADO → listá acá lo gitignored que el worktree igual necesita.
+# Un path por línea (archivo o carpeta). NO el código (ya está trackeado). Copialo a la RAÍZ del repo.
+#
+# .agents/plans/ — los planes (scratch · gitignored) para que /implement los encuentre EN el worktree.
+#                  Sin esto, /implement dentro de un worktree no encuentra su plan. (Casi siempre lo querés.)
+.agents/plans/
+#
+# Los secrets/.env del stack — para que la app y los tests corran. wt_db_setup REEMPLAZA la DATABASE_URL
+# por la DB local del worktree (ver hooks.env). Descomentá + ajustá al path de TU .env:
+# .env
+# apps/web/.env          (monorepo)
