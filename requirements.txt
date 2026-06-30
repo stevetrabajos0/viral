@@ -1,0 +1,25 @@
+# Dependencias Python para walking skeleton E2E
+# SOURCE: plan 1-probar-pipeline-e2e.md Task 6.1
+
+# Core
+pydantic>=2.0
+psycopg2-binary>=2.9
+python-dotenv>=1.0
+
+# API clients
+apify>=1.4
+openai>=1.0
+requests>=2.31
+
+# Database
+pgvector>=0.2
+
+# Testing
+pytest>=7.0
+pytest-cov>=4.0
+pytest-asyncio>=0.21
+pytest-mock>=3.12
+
+# LLM (opcional, para features avanzados)
+# langchain>=0.1
+# langchain-openai>=0.0
