@@ -208,7 +208,7 @@ def search_similar(
         raise
 
 
-def rerank_results(results: List[SearchResult], query: str, openai_client: Optional[OpenaiClient] = None) -> List[SearchResult]:
+def rerank_results(results: List[SearchResult], query: str, openai_client: Optional[OpenAI] = None) -> List[SearchResult]:
     """
     Reranking usando cross-encoder (más preciso pero más lento)
 
@@ -327,7 +327,7 @@ def get_examples_by_nicho(
     return results
 
 
-def index_video_for_search(video_id: str, db_conn=None, openai_client: Optional[OpenaiClient] = None) -> None:
+def index_video_for_search(video_id: str, db_conn=None, openai_client: Optional[OpenAI] = None) -> None:
     """
     Indexa un video para búsqueda (crea embedding)
 
@@ -366,7 +366,7 @@ def index_video_for_search(video_id: str, db_conn=None, openai_client: Optional[
     logger.info(f"Indexed video {video_id} for search")
 
 
-def batch_index_videos(db_conn=None, openai_client: Optional[OpenaiClient] = None) -> int:
+def batch_index_videos(db_conn=None, openai_client: Optional[OpenAI] = None) -> int:
     """
     Indexa todos los videos sin embedding (batch job)
 

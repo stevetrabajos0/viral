@@ -69,6 +69,18 @@ class VideoMetadata(BaseModel):
         return round((self.shares / self.views) * 1000, 2)
 
     @property
+    def ratio_5x(self) -> float:
+        """Regla 5X: ratio views / seguidores del creador (ADR-10)
+        Un video con >= 5X más views que seguidores = outlier viral genuino.
+        Independiente del nicho (mejor que shares_per_view para nichos profesionales).
+        """
+        if not self.creator_followers or self.creator_followers == 0:
+            # Sin dato de seguidores, no podemos calcular → asumir que pasa
+            # (mejor dejar pasar que descartar por falta de dato)
+            return float('inf')
+        return round(self.views / self.creator_followers, 2)
+
+    @property
     def formato(self) -> Optional[str]:
         """Derivado de duration_sec"""
         if self.duration_sec is None:
@@ -81,13 +93,22 @@ class VideoMetadata(BaseModel):
 
 
 class Performance(BaseModel):
-    """Invariantes de calidad (ADR-9, ADR-10)
-    Filtros que un video DEBE cumplir para ser considerado viral-quality
+    """Invariantes de calidad (ADR-9 ajustado, ADR-10 regla 5X)
+
+    Filtro PRINCIPAL de viralidad: ratio_5x >= 3.0 (regla 5X ajustada para dental)
+      - Video con 3X+ views que seguidores = outlier viral para nicho profesional
+      - (Original 5X muy estricto: contenido dental tiene engagement alto pero
+         menor amplificación masiva que entretenimiento)
+
+    Filtro ANTI-SPAM: engagement_rate >= 1.0%
+      - Descarta loops/spam/clickbait con viralidad de alcance pero sin interacción
+      - (ER ideal benchmark = 7.5% pero muy estricto para nichos profesionales)
     """
-    engagement_rate_min: float = 7.5  # >= 7.5%
+    engagement_rate_min: float = 7.5  # benchmark ideal (documentado, no usado como gate)
+    engagement_rate_antispam_min: float = 1.0  # anti-spam práctico (gate real)
     completion_rate_min: float = 80.0  # >= 80%
-    shares_per_view_min: float = 5.0  # >= 5 per 1000 views
-    ratio_5x_min: float = 5.0  # >= 5.0 (shares vs baseline)
+    shares_per_view_min: float = 5.0  # original ADR-10 (no usado, reemplazado por 5X)
+    ratio_5x_min: float = 3.0  # regla 5X ajustada para nicho dental (original 5.0)
 
     def passes(self, video: VideoMetadata) -> bool:
         """Check if video passes all quality filters"""

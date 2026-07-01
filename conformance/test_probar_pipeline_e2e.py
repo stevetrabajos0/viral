@@ -56,17 +56,17 @@ def setup_module():
 def test_fase1_procesar_videos_puebla_base_con_principios():
     """
     [probar-pipeline-e2e:C1]
-    FASE 1: El sistema procesa ~5 videos reales del nicho Ecommerce/Retail
+    FASE 1: El sistema procesa ~5 videos reales del nicho Dentistas/Dental
     y pobla la base con principios del nicho derivados.
     """
     from pieces.base_ejemplos_virales.etl import run_pipeline
 
-    # Given: Keywords del nicho Ecommerce/Retail
-    keywords = ["ecommerce retail", "shop viral"]
+    # Given: Hashtags del nicho Dentistas/Dental
+    hashtags = ["#dentist", "#dentalcare"]
 
     # When: Correr pipeline con sample pequeño (~5 videos)
     # NOTA: Este test tarda porque llama APIs reales
-    resultados = run_pipeline(keywords, count=5)
+    resultados = run_pipeline(hashtags=hashtags, count=5, platforms=["tiktok", "instagram"])
 
     # Then: Base poblada con al menos 1 video que pasó filtros
     assert len(resultados) >= 1, "Al menos 1 video debe pasar los filtros de calidad"
@@ -95,13 +95,13 @@ def test_fase2_genera_guiones_desde_base():
     """
     from skills.aplicar_frameworks_virales.applier import generate_ideas
 
-    # Given: Producto de ejemplo
+    # Given: Producto de ejemplo (servicio dental)
     producto = {
-        "nombre": "Zapatillas Running Ultra",
-        "categoria": "ecommerce-retail",
-        "descripcion": "Zapatillas ligeras para running profesional",
-        "beneficios": ["ligero", "transpirable", "suela antideslizante"],
-        "precio": 89.99
+        "nombre": "Clínica Dental Sonrisas",
+        "categoria": "dentistas",
+        "descripcion": "Clínica dental especializada en ortodoncia estética",
+        "beneficios": ["resultados visibles", "tecnología 3D", "financiación"],
+        "precio": 299.0  # Consulta inicial
     }
 
     # And: Request del usuario
@@ -110,9 +110,9 @@ def test_fase2_genera_guiones_desde_base():
     # And: Ejemplos virales mockeados (en producción vendrían de la base)
     ejemplos_virales = [
         {
-            "url": "https://tiktok.com/@user/video1",
-            "transcript_summary": "Ejemplo viral de ecommerce con before-after dramático",
-            "principios_nicho": {"show_dont_tell": 0.8, "social_proof": 0.7}
+            "url": "https://tiktok.com/@dentist/video1",
+            "transcript_summary": "Ejemplo viral de dentista con before-after de sonrisa transformada",
+            "principios_nicho": {"visual_transformation": 0.9, "social_proof_patient": 0.8}
         }
     ]
 
@@ -153,18 +153,18 @@ def test_e2e_completo():
     from pieces.base_ejemplos_virales.etl import run_pipeline
     from skills.aplicar_frameworks_virales.applier import generate_ideas
 
-    # FASE 1: Procesar videos
-    keywords = ["ecommerce retail"]
-    videos_procesados = run_pipeline(keywords, count=3)
+    # FASE 1: Procesar videos del nicho dental
+    hashtags = ["#dentist", "#dentalcare"]
+    videos_procesados = run_pipeline(hashtags=hashtags, count=3)
 
     # Validar Fase 1
     assert len(videos_procesados) >= 1, "Fase 1 debe producir al menos 1 video"
 
     # FASE 2: Generar guiones usando los videos procesados como ejemplos
     producto = {
-        "nombre": "Producto Test",
-        "categoria": "ecommerce-retail",
-        "descripcion": "Producto de prueba para E2E"
+        "nombre": "Clínica Dental Test",
+        "categoria": "dentistas",
+        "descripcion": "Clínica de prueba para E2E dental"
     }
 
     ideas = generate_ideas(
@@ -185,6 +185,67 @@ def test_e2e_completo():
     print(f"\n✅ E2E completado:")
     print(f"   - Fase 1: {len(videos_procesados)} videos procesados")
     print(f"   - Fase 2: {len(ideas)} ideas generadas")
+
+
+# ============================================================================
+# FASE 2b: Test de orquestador conversacional
+# ============================================================================
+
+@pytest.mark.e2e
+def test_orquestador_conversacional_completo():
+    """
+    [probar-pipeline-e2e:C2b]
+    FASE 2b: El sistema orquesta una conversación completa
+    con detector de intención + state management + preguntas de seguimiento.
+    """
+    from orquestador.detector import detect_intent, extract_entities, Intent
+    from orquestador.state_manager import create_session, update_session, get_session
+
+    # Given: Usuario inicia sesión
+    session = create_session()
+    assert session.session_id is not None
+    assert session.producto_seleccionado is None, "Sesión inicia sin producto"
+
+    # When: Usuario dice "Quiero contenido para mi clínica dental"
+    message1 = "Quiero contenido para mi clínica dental"
+    intent1 = detect_intent(message1, {})
+    entities1 = extract_entities(message1)
+
+    # Then: Debe detectar intención SELECCIONAR_PRODUCTO o ENTENDER_REQUEST
+    assert intent1 in [Intent.SELECCIONAR_PRODUCTO, Intent.ENTENDER_REQUEST]
+
+    # When: Sistema pregunta follow-up y usuario responde
+    # "Objetivo: conseguir más pacientes"
+    message2 = "Quiero conseguir más pacientes para mi clínica"
+    intent2 = detect_intent(message2, {})
+    entities2 = extract_entities(message2)
+
+    # Then: Debe detectar intención ENTENDER_REQUEST o GENERAR_CONTENIDO
+    assert intent2 in [Intent.ENTENDER_REQUEST, Intent.GENERAR_CONTENIDO]
+    assert entities2.get("objetivo") in ["ventas", "awareness", None]
+
+    # When: Actualizar estado con producto seleccionado (mockeado)
+    updated_state = update_session(session.session_id, {
+        "producto_seleccionado": "Clínica Dental Sonrisas",
+        "objetivo": "ventas",
+        "tono": "professional"
+    })
+
+    # Then: Estado persistió correctamente
+    assert updated_state.producto_seleccionado == "Clínica Dental Sonrisas"
+    assert updated_state.objetivo == "ventas"
+
+    # When: Recuperar sesión
+    retrieved_state = get_session(session.session_id)
+
+    # Then: Estado se recuperó intacto
+    assert retrieved_state.session_id == session.session_id
+    assert retrieved_state.producto_seleccionado == "Clínica Dental Sonrisas"
+
+    print(f"\n✅ Orquestador conversacional funcionó:")
+    print(f"   - Sesión: {session.session_id}")
+    print(f"   - Producto: {retrieved_state.producto_seleccionado}")
+    print(f"   - Objetivo: {retrieved_state.objetivo}")
 
 
 # ============================================================================

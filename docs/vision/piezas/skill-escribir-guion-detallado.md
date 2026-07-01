@@ -8,7 +8,7 @@ deps_out: []
 **Propósito:** Escribir el guion completo escena por escena con specs técnicas (shots, transiciones, broll, audio, texto overlay) listo para producir.
 
 ## TO-BE — la intención
-**Paradigma:** La skill toma el concepto de `skill-aplicar-frameworks-virales` (framework + producto + contexto) y genera el guion completo en formato estructurado. Cada escena tiene: número, duración (segundos), qué se dice (audio/dialogo), qué se ve (visual/descripción), shot type (close-up/medium/wide), camera movement (static/handheld/pan), lighting (natural/studio), transición (quick cut/dissolve/wipe), b-roll sugerido, text overlay con timing, y audio cues (music bed trending, sound effects). La skill sigue la estructura HOOK-HOLD-PAYOFF: Escena 1 = Hook (0-3s), Escena 2 = Hold (3-10s), Escena 3+ = Payoff (restante).
+**Paradigma:** La skill toma el concepto de `skill-aplicar-frameworks-virales` (framework + producto + contexto) y genera el guion completo en formato estructurado. Cada escena tiene: número, duración (segundos), qué se dice (audio/dialogo), qué se ve (visual/descripción), shot type (close-up/medium/wide), camera movement (static/handheld/pan), lighting (natural/studio), transición (quick cut/dissolve/wipe), b-roll sugerido, text overlay con timing, y audio cues (music bed trending, sound effects). La skill sigue la estructura HOOK-HOLD-PAYOFF: Escena 1 = Hook (0-3s), Escena 2 = Hold (3-10s), Escena 3+ = Payoff (restante). **En v1, las specs técnicas (shot type, camera movement, lighting, transiciones) se generan con PLANTILLAS**, no desde análisis visual de videos específicos (ver ADR-12).
 
 **Invariantes:**
 - La skill SIEMPRE genera escenas con specs técnicas mínimas: duracion, audio, visual, shot, transicion

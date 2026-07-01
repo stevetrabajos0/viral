@@ -4,6 +4,7 @@ SOURCE: plan 1-probar-pipeline-e2e.md Task 1.3
 """
 
 import os
+import json
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import logging
@@ -28,6 +29,7 @@ from .errors import (
     QualityFilterError,
     EmbeddingError
 )
+from .extractor import extract_video_analysis
 from .rag import create_embedding
 
 logging.basicConfig(level=logging.INFO)
@@ -46,94 +48,204 @@ def get_db_connection():
     return psycopg2.connect(db_url)
 
 
-def fetch_videos(apify_client: ApifyClient, keywords: List[str], count: int = 50) -> List[Dict]:
+def fetch_tiktok(apify_client: ApifyClient, hashtags: List[str], count: int = 50) -> List[Dict]:
+    """
+    Scrapea videos de TikTok usando Apify (clockworks/tiktok-scraper)
+
+    IMPORTANTE: En Free Plan, el dataset devuelve ~1 video por run.
+    Para acumular más videos, hacemos 1 run por hashtag.
+
+    Args:
+        apify_client: Cliente de Apify
+        hashtags: Hashtags para buscar (ej: ["#teethtok", "#veneers"])
+        count: Máximo items por run
+
+    Returns:
+        Lista de videos crudos acumulados de todos los runs
+    """
+    logger.info(f"Fetching TikTok videos for {len(hashtags)} hashtags (1 run each)")
+
+    actor_id = "clockworks/tiktok-scraper"
+    all_items = []
+
+    # 1 run por hashtag (Free Plan da ~1 video/run, así acumulamos más)
+    for hashtag in hashtags:
+        clean_tag = hashtag.replace("#", "").strip()
+        run_input = {
+            "hashtags": [clean_tag],
+            "maxItems": count
+        }
+        try:
+            run = apify_client.actor(actor_id).call(run_input=run_input)
+            items = apify_client.dataset(run["defaultDatasetId"]).list_items(limit=count + 10).items
+            logger.info(f"  [{clean_tag}] → {len(items)} video(s)")
+            all_items.extend(items)
+        except Exception as e:
+            logger.error(f"Failed to fetch TikTok for #{clean_tag}: {e}")
+
+    # Deduplicar por URL (mismo video puede aparecer en múltiples hashtags)
+    seen_urls = set()
+    unique_items = []
+    for item in all_items:
+        url = item.get("webVideoUrl", "")
+        if url and url not in seen_urls:
+            seen_urls.add(url)
+            unique_items.append(item)
+
+    logger.info(f"Fetched {len(unique_items)} unique TikTok videos from {len(hashtags)} runs")
+    return unique_items
+
+
+def fetch_instagram(apify_client: ApifyClient, hashtags: List[str], count: int = 50) -> List[Dict]:
+    """
+    Scrapea posts/reels de Instagram usando Apify (apify/instagram-scraper)
+
+    Args:
+        apify_client: Cliente de Apify
+        hashtags: Hashtags para buscar (ej: ["#dentista", "#dentalclinic"])
+        count: Cantidad de posts a fetch
+
+    Returns:
+        Lista de posts crudos desde Apify
+    """
+    logger.info(f"Fetching {count} Instagram posts for hashtags: {hashtags}")
+
+    # Actor ID: apify/instagram-scraper
+    actor_id = "apify/instagram-scraper"
+
+    # Convertir hashtags a URLs de Instagram explore/tags/
+    # El actor usa directUrls (NO startUrls) con URLs de hashtag
+    clean_tags = [h.replace("#", "").strip() for h in hashtags]
+    direct_urls = [
+        f"https://www.instagram.com/explore/tags/{tag}/"
+        for tag in clean_tags
+    ]
+
+    # Input correcto: directUrls + resultsType=reels + resultsLimit
+    run_input = {
+        "directUrls": direct_urls,
+        "resultsType": "reels",  # Reels (videos verticales como TikTok)
+        "resultsLimit": count
+    }
+
+    try:
+        run = apify_client.actor(actor_id).call(run_input=run_input)
+        # Usar limit alto para recuperar TODOS los items del dataset
+        items = apify_client.dataset(run["defaultDatasetId"]).list_items(limit=count + 10).items
+        logger.info(f"Fetched {len(items)} Instagram posts from Apify")
+        return items
+
+    except Exception as e:
+        logger.error(f"Failed to fetch Instagram posts: {e}")
+        # Si falla Instagram, no rompemos todo - retornamos vacío
+        logger.warning("Instagram fetch failed, continuing with other platforms")
+        return []
+
+
+def fetch_videos(apify_client: ApifyClient, hashtags: List[str], count: int = 50, platforms: List[str] = None) -> List[Dict]:
     """
     Scrapea videos de TikTok/Instagram usando Apify
 
     Args:
         apify_client: Cliente de Apify
-        keywords: Keywords para buscar
-        count: Cantidad de videos a fetch
+        hashtags: Hashtags para buscar (ej: ["#dentist", "#dentalcare"])
+        count: Cantidad de videos a fetch por plataforma
+        platforms: Plataformas a scrapear (default: ["tiktok", "instagram"])
 
     Returns:
         Lista de videos crudos desde Apify
     """
-    logger.info(f"Fetching {count} videos for keywords: {keywords}")
+    if platforms is None:
+        platforms = ["tiktok", "instagram"]
 
-    # Actor ID de TikTok scraper
-    actor_id = "apify/tiktok-scraper"
+    all_items = []
 
-    # Preparar input
-    run_input = {
-        "keywords": keywords,
-        "maxItems": count,
-        "resultsPerPage": min(count, 20)
-    }
+    for platform in platforms:
+        if platform.lower() == "tiktok":
+            all_items.extend(fetch_tiktok(apify_client, hashtags, count))
+        elif platform.lower() == "instagram":
+            all_items.extend(fetch_instagram(apify_client, hashtags, count))
+        else:
+            logger.warning(f"Unknown platform: {platform}")
 
-    try:
-        # Correr actor
-        run = apify_client.actor(actor_id).call(run_input=run_input)
-
-        # Fetch items
-        items = apify_client.dataset(run["defaultDatasetId"]).list_items().items
-
-        logger.info(f"Fetched {len(items)} videos from Apify")
-        return items
-
-    except Exception as e:
-        logger.error(f"Failed to fetch videos: {e}")
-        raise AnalysisFailedError("APIFY_FETCH_FAILED", f"Failed to fetch videos: {e}")
+    logger.info(f"Fetched {len(all_items)} total videos from {platforms}")
+    return all_items
 
 
 def enrich_with_supadata(video_url: str, supadata_key: str) -> Dict:
     """
-    Enriquece video con transcript + topics + summary via Supadata.ai
+    Enriquece video con transcript via Supadata.ai
+    Usa el endpoint oficial: GET /v1/transcript
+    Header de auth: x-api-key (NO Authorization Bearer)
 
     Args:
         video_url: URL del video
         supadata_key: API key de Supadata
 
     Returns:
-        Dict con transcript, topics, summary
+        Dict con transcript (en 'transcript'), topics, summary
     """
     import requests
+    from urllib.parse import urlencode
+
+    # Normalizar URL de Instagram: /p/ → /reels/ (formato específico de reels)
+    # Apify devuelve /p/ (post genérico), pero Supadata transcribe mejor con /reels/
+    if "instagram.com/p/" in video_url:
+        video_url = video_url.replace("instagram.com/p/", "instagram.com/reels/")
+        logger.info(f"Normalized Instagram URL to /reels/: {video_url}")
 
     logger.info(f"Enriching video with Supadata: {video_url}")
 
-    # Endpoint de Supadata (ajustar según API real)
-    api_url = "https://api.supadata.ai/v1/video/analyze"
+    # Endpoint correcto: GET /v1/transcript
+    # text=true → texto plano, mode=auto → native o generate si no hay
+    params = urlencode({
+        "url": video_url,
+        "text": "true",
+        "mode": "auto"
+    })
+    api_url = f"https://api.supadata.ai/v1/transcript?{params}"
 
     try:
-        response = requests.post(
+        response = requests.get(
             api_url,
-            headers={"Authorization": f"Bearer {supadata_key}"},
-            json={"url": video_url},
+            headers={
+                "x-api-key": supadata_key,  # Header CORRECTO
+                "Content-Type": "application/json"
+            },
             timeout=60
         )
         response.raise_for_status()
 
         data = response.json()
-        logger.info(f"Supadata enrichment successful for {video_url}")
-        return data
+        transcript = data.get("content", "")
+
+        logger.info(f"Supadata transcript OK for {video_url} ({len(transcript)} chars)")
+        return {
+            "transcript": transcript,
+            "lang": data.get("lang"),
+            "topics": [],  # Se derivarán del transcript con LLM después
+            "summary": None
+        }
 
     except requests.RequestException as e:
         logger.error(f"Supadata enrichment failed: {e}")
         # No fallamos el pipeline por esto - devolvemos vacío
         return {
             "transcript": None,
+            "lang": None,
             "topics": [],
             "summary": None
         }
 
 
-def analyze_video(transcript: Optional[str], topics: List[str], video_data: Dict) -> Dict:
+def analyze_video(transcript: Optional[str], topics: List[str], raw_video: Dict) -> Dict:
     """
     Clasifica y taggea video con nichos, frameworks, principios
 
     Args:
         transcript: Transcript del video (opcional)
         topics: Topics desde Supadata
-        video_data: Datos crudos del video
+        raw_video: Datos crudos del video desde Apify
 
     Returns:
         Dict con nichos, tags_emotional, frameworks_virales, principios_nicho
@@ -148,11 +260,19 @@ def analyze_video(transcript: Optional[str], topics: List[str], video_data: Dict
     frameworks_virales = []
     principios_nicho = {}
 
-    # Clasificación de nichos basada en topics
+    # Clasificación de nichos basada en topics + transcript + hashtags
+    # (Supadata solo devuelve transcript, los topics suelen venir de hashtags)
     topic_lower = " ".join(topics).lower()
+    transcript_lower = (transcript or "").lower()
 
-    if any(word in topic_lower for word in ["ecommerce", "retail", "shop", "product", "sell"]):
-        nichos.append("ecommerce-retail")
+    # Combinar topic + transcript para mejor detección
+    combined_text = f"{topic_lower} {transcript_lower}"
+
+    # Nicho: Dentistas/Dental
+    if any(word in combined_text for word in ["dental", "dentist", "dentista", "orthodont", "braces", "sonrisa", "smile", "teeth", "tooth", "cavity", "caries", "whitening", "blanqueamiento"]):
+        nichos.append("dentistas")
+
+    # Otros nichos (para clasificación general)
     if any(word in topic_lower for word in ["fitness", "workout", "exercise"]):
         nichos.append("fitness")
     if any(word in topic_lower for word in ["food", "recipe", "cook"]):
@@ -165,7 +285,9 @@ def analyze_video(transcript: Optional[str], topics: List[str], video_data: Dict
         nichos = ["general"]
 
     # Tags emocionales (basados en engagement y contenido)
-    if video_data.get("stats", {}).get("shareCount", 0) > 10000:
+    # Estructura clockworks: shareCount directo en raíz
+    shares_count = raw_video.get("shareCount", 0)
+    if shares_count > 10000:
         tags_emotional.append("highly-shareable")
 
     if any(word in topic_lower for word in ["funny", "humor", "comedy"]):
@@ -176,26 +298,26 @@ def analyze_video(transcript: Optional[str], topics: List[str], video_data: Dict
         tags_emotional.append("emotional")
 
     # Frameworks virales (detectados por patrón)
-    transcript_lower = (transcript or "").lower()
-
-    if any(phrase in transcript_lower for phrase in ["wait for it", "until the end", "you won't believe"]):
+    if any(phrase in transcript_lower for phrase in ["wait for it", "until the end", "you won't believe", "espera", "hasta el final"]):
         frameworks_virales.append("curiosity_gap")
-    if any(phrase in transcript_lower for phrase in ["but then", "however", "actually"]):
+    if any(phrase in transcript_lower for phrase in ["but then", "however", "actually", "pero entonces", "sin embargo"]):
         frameworks_virales.append("pattern_interrupt")
-    if any(phrase in transcript_lower for phrase in ["i used to", "i was", "struggled with"]):
+    if any(phrase in transcript_lower for phrase in ["i used to", "i was", "struggled with", "solía", "antes", "luchaba"]):
         frameworks_virales.append("vulnerability_to_victory")
+    if any(phrase in transcript_lower for phrase in ["before", "after", "antes", "después", "transformación"]):
+        frameworks_virales.append("before_after")
 
     # Si no se detectó framework, asignar "unknown"
     if not frameworks_virales:
         frameworks_virales = ["unknown"]
 
-    # Principios del nicho (para Ecommerce/Retail)
-    if "ecommerce-retail" in nichos:
+    # Principios del nicho (para Dentistas/Dental)
+    if "dentistas" in nichos:
         principios_nicho = {
-            "show_dont_tell": 0.8,
-            "social_proof": 0.7,
-            "urgency": 0.6,
-            "before_after": 0.5
+            "visual_transformation": 0.9,  # Before-after de sonrisas
+            "social_proof_patient": 0.8,   # Testimonios visuales
+            "educational_value": 0.7,      # Tips dentales útiles
+            "trust_expert": 0.6            # Autoridad del dentista
         }
 
     return {
@@ -208,24 +330,44 @@ def analyze_video(transcript: Optional[str], topics: List[str], video_data: Dict
 
 def apply_quality_filters(video: VideoMetadata) -> bool:
     """
-    Aplica invariantes de calidad (ADR-9, ADR-10)
+    Aplica invariantes de calidad.
+
+    Filtro PRINCIPAL (viralidad): ratio_5x >= 5.0 (regla 5X, ADR-10)
+      - Video con 5X+ views que seguidores = outlier viral genuino
+      - Independiente del nicho
+
+    Filtro ANTI-SPAM: engagement_rate >= 1.0%
+      - Descarta loops/spam con alcance viral pero sin interacción real
 
     Args:
         video: Video a evaluar
 
     Returns:
-        True si pasa filtros, False si no
+        True si pasa filtros
 
     Raises:
         QualityFilterError: Si no pasa filtros
     """
-    passes = QUALITY_FILTERS.passes(video)
+    er = video.engagement_rate
+    r5x = video.ratio_5x
+
+    # ratio_5x = viralidad real (filtro principal)
+    # engagement_rate >= 1% = anti-spam (descarta basura con ER bajísimo)
+    passes = (
+        r5x >= QUALITY_FILTERS.ratio_5x_min
+        and er >= QUALITY_FILTERS.engagement_rate_antispam_min
+    )
 
     if not passes:
-        logger.info(f"Video filtered by quality: {video.url} (ER={video.engagement_rate}%, SPV={video.shares_per_view})")
+        er_ok = "✓" if er >= QUALITY_FILTERS.engagement_rate_antispam_min else "✗"
+        r5x_ok = "✓" if r5x >= QUALITY_FILTERS.ratio_5x_min else "✗"
+        logger.info(
+            f"Video filtered: {video.url} "
+            f"(5X={r5x} {r5x_ok}, ER={er}% {er_ok} [anti-spam≥1%], {video.plataforma.value})"
+        )
         raise QualityFilterError(
             "QUALITY_FILTER_FAILED",
-            f"Video {video.url} does not meet quality thresholds"
+            f"Video {video.url} does not meet quality thresholds (5X={r5x}, ER={er}%)"
         )
 
     return True
@@ -270,16 +412,16 @@ def save_to_db(video: VideoCreate, db_conn) -> VideoResponse:
             video.comments,
             video.saves,
             video.duration_sec,
-            video.nichos,
-            video.tags_emotional,
-            video.frameworks_virales,
+            video.nichos,  # PostgreSQL array
+            video.tags_emotional,  # PostgreSQL array
+            video.frameworks_virales,  # PostgreSQL array
             video.transcript,
             video.transcript_summary,
             video.hook_text,
             video.hold_technique,
             video.payoff_technique,
-            video.principios_nicho,
-            video.metadata
+            json.dumps(video.principios_nicho) if video.principios_nicho else '{}',  # JSONB
+            json.dumps(video.metadata) if video.metadata else '{}'  # JSONB
         )
 
         cursor.execute(insert_query, values)
@@ -327,18 +469,25 @@ def save_to_db(video: VideoCreate, db_conn) -> VideoResponse:
         raise AnalysisFailedError("DB_SAVE_FAILED", f"Failed to save video: {e}")
 
 
-def run_pipeline(keywords: List[str], count: int = 50) -> List[VideoResponse]:
+def run_pipeline(hashtags: List[str] = None, count: int = 50, platforms: List[str] = None) -> List[VideoResponse]:
     """
     Orquestador principal del pipeline ETL
 
     Args:
-        keywords: Keywords para buscar videos
-        count: Cantidad de videos a procesar
+        hashtags: Hashtags para buscar videos (ej: ["#dentist", "#dentalcare"])
+                  Si es None, usa defaults del nicho dental
+        count: Cantidad de videos a procesar por plataforma
+        platforms: Plataformas a scrapear (default: ["tiktok", "instagram"])
 
     Returns:
         Lista de VideoResponse que pasaron filtros
     """
-    logger.info(f"Starting ETL pipeline: keywords={keywords}, count={count}")
+    # Hashtags default para nicho dental (ESPECÍFICOS, no genéricos)
+    # #TeethTok = comunidad dental de TikTok; los demás son procedimientos profesionales
+    if hashtags is None:
+        hashtags = ["#teethtok", "#cosmeticdentistry", "#smilemakeover", "#veneers"]
+
+    logger.info(f"Starting ETL pipeline: hashtags={hashtags}, platforms={platforms or ['tiktok', 'instagram']}, count={count}")
 
     # Inicializar clientes
     apify_token = os.getenv("APIFY_API_TOKEN")
@@ -359,60 +508,145 @@ def run_pipeline(keywords: List[str], count: int = 50) -> List[VideoResponse]:
 
     try:
         # Fetch videos desde Apify
-        raw_videos = fetch_videos(apify_client, keywords, count)
+        raw_videos = fetch_videos(apify_client, hashtags, count, platforms)
 
         for raw_video in raw_videos:
             processed += 1
 
             try:
-                # Extraer datos básicos
-                video_data = raw_video.get("video", {})
+                # Detectar plataforma desde los datos crudos
+                # TikTok tiene "videoMeta", Instagram tiene estructura diferente
+                is_instagram = "instagram" in str(raw_video).lower()
+                is_tiktok = "tiktok" in str(raw_video).lower() or "diggCount" in str(raw_video)
 
-                # Crear VideoMetadata base
+                # Extraer datos según plataforma
+                if is_tiktok:
+                    # Estructura de clockworks/tiktok-scraper
+                    url = raw_video.get("webVideoUrl", "")
+                    plataforma = Plataforma.TIKTOK
+                    author_meta = raw_video.get("authorMeta", {})
+                    creator_username = author_meta.get("name", author_meta.get("nickName"))
+                    creator_followers = author_meta.get("fans", 0)
+                    views = raw_video.get("playCount", 0)
+                    likes = raw_video.get("diggCount", 0)
+                    shares = raw_video.get("shareCount", 0)
+                    comments = raw_video.get("commentCount", 0)
+                    video_meta = raw_video.get("videoMeta", {})
+                    duration_sec = video_meta.get("duration", raw_video.get("duration"))
+                elif is_instagram:
+                    # Estructura de apify/instagram-scraper (Reels)
+                    url = raw_video.get("url", raw_video.get("inputUrl", ""))
+                    plataforma = Plataforma.INSTAGRAM
+                    creator_username = raw_video.get("ownerUsername") or raw_video.get("owner", {}).get("username")
+                    creator_followers = raw_video.get("owner", {}).get("followers", 0)
+                    views = raw_video.get("videoViewCount", raw_video.get("videoPlayCount", 0))
+                    # Instagram devuelve likesCount=-1 si el creador oculta likes → normalizar a 0
+                    raw_likes = raw_video.get("likesCount", raw_video.get("likes", 0))
+                    likes = max(0, raw_likes) if raw_likes is not None else 0
+                    shares = raw_video.get("shares", 0)  # Instagram no expone shares público
+                    comments = raw_video.get("commentsCount", raw_video.get("comments", 0))
+                    # Instagram devuelve duration como float, convertir a int
+                    raw_duration = raw_video.get("videoDuration", raw_video.get("duration"))
+                    duration_sec = int(raw_duration) if raw_duration is not None else None
+                else:
+                    # Fallback
+                    plataforma = Plataforma.TIKTOK
+                    url = raw_video.get("url", "")
+                    creator_username = raw_video.get("author", raw_video.get("username", ""))
+                    creator_followers = raw_video.get("authorFollowers", raw_video.get("followers", 0))
+                    views = raw_video.get("views", raw_video.get("playCount", 0))
+                    likes = raw_video.get("likes", raw_video.get("diggCount", 0))
+                    shares = raw_video.get("shares", raw_video.get("shareCount", 0))
+                    comments = raw_video.get("comments", raw_video.get("commentCount", 0))
+                    duration_sec = raw_video.get("duration", raw_video.get("videoDuration"))
+
+                # Crear VideoMetadata base (solo métricas de Apify - GRATIS)
                 video_metadata = VideoMetadata(
-                    url=video_data.get("webVideoUrl", ""),
-                    plataforma=Plataforma.TIKTOK,  # Asumimos TikTok por ahora
-                    creator_username=video_data.get("authorMeta", {}).get("name"),
-                    creator_followers=video_data.get("authorMeta", {}).get("followers"),
-                    views=video_data.get("stats", {}).get("playCount", 0),
-                    likes=video_data.get("stats", {}).get("diggCount", 0),
-                    shares=video_data.get("stats", {}).get("shareCount", 0),
-                    comments=video_data.get("stats", {}).get("commentCount", 0),
-                    duration_sec=video_data.get("videoDuration"),
+                    url=url,
+                    plataforma=plataforma,
+                    creator_username=creator_username,
+                    creator_followers=creator_followers,
+                    views=views,
+                    likes=likes,
+                    shares=shares,
+                    comments=comments,
+                    duration_sec=duration_sec,
                     metadata={"raw_apify": raw_video}
                 )
 
-                # Enriquecer con Supadata si hay key
+                # ⭐ OPTIMIZACIÓN: Filtrar ANTES de Supadata (ahorra créditos)
+                # Usar métricas de Apify (gratis) para descartar videos no-virales
+                # ANTES de gastar créditos en transcribir con Supadata
+                apply_quality_filters(video_metadata)
+
+                # Solo llegan acá los videos que PASARON filtros
+                # → ahora sí gastar créditos en Supadata
+                logger.info(f"Video passed filters (ER={video_metadata.engagement_rate}%), transcribing...")
+
+                # Extraer hashtags del video (formato difiere por plataforma)
+                hashtags_list = raw_video.get("hashtags", [])
+                # TikTok: hashtags son [{"name": "x"}, ...] / Instagram: ["x", "y", ...]
+                video_hashtags = []
+                for h in hashtags_list:
+                    if isinstance(h, dict):
+                        video_hashtags.append(h.get("name", ""))
+                    elif isinstance(h, str):
+                        video_hashtags.append(h)
+
                 if supadata_key:
                     enrichment = enrich_with_supadata(video_metadata.url, supadata_key)
                     transcript = enrichment.get("transcript")
-                    topics = enrichment.get("topics", [])
+                    # Combinar: topics de Supadata (vacíos) + hashtags del video
+                    topics = enrichment.get("topics", []) + video_hashtags
 
                     video_metadata.transcript = transcript
                     video_metadata.transcript_summary = enrichment.get("summary")
                 else:
-                    # Sin Supadata, usar datos vacíos
+                    # Sin Supadata, usar solo hashtags del video como topics
+                    topics = video_hashtags
                     transcript = None
-                    topics = []
-                    logger.warning("No SUPADATA_API_KEY set, skipping enrichment")
+                    logger.info(f"Using {len(topics)} hashtags as topics (no Supadata)")
 
-                # Analizar video (clasificación)
-                analysis = analyze_video(transcript, topics, video_data)
+                # ⭐ EXTRACTOR LLM: clasifica nicho por CONTENIDO real (no hashtag)
+                # y extrae estructura rellenable + hook/hold/payoff + frameworks
+                # Si el contenido NO es dental (según LLM), se descarta
+                openai_key = os.getenv("OPENAI_API_KEY", "")
+                if openai_key and transcript:
+                    analysis = extract_video_analysis(transcript, video_hashtags)
 
-                video_metadata.nichos = analysis["nichos"]
-                video_metadata.tags_emotional = analysis["tags_emotional"]
-                video_metadata.frameworks_virales = analysis["frameworks_virales"]
-                video_metadata.principios_nicho = analysis["principios_nicho"]
+                    if analysis is None:
+                        # LLM dice que NO es dental, o transcript insuficiente → descartar
+                        logger.info(f"Video descartado por extractor (no dental o sin transcript clasificable)")
+                        failed += 1
+                        continue
 
-                # Aplicar filtros de calidad
-                if apply_quality_filters(video_metadata):
-                    # Pasó filtros - guardar en DB
-                    saved = save_to_db(video_metadata, db_conn)
-                    videos_passed.append(saved)
-                    passed_filters += 1
+                    # Poblar con el análisis del LLM (extraído del contenido real)
+                    video_metadata.nichos = ["dentistas"]
+                    video_metadata.tags_emotional = analysis.get("tags_emotional", [])
+                    video_metadata.frameworks_virales = analysis.get("frameworks_virales", ["unknown"])
+                    video_metadata.hook_text = analysis.get("hook_text")
+                    video_metadata.hold_technique = analysis.get("hold_technique")
+                    video_metadata.payoff_technique = analysis.get("payoff_technique")
+                    # Guardar estructura rellenable en metadata (universal, reutilizable)
+                    estructura = analysis.get("estructura_rellenable")
+                    if estructura:
+                        video_metadata.metadata["estructura_rellenable"] = estructura
+                else:
+                    # Sin OpenAI key o sin transcript → fallback heurístico con hashtags
+                    logger.warning("No OPENAI_API_KEY o sin transcript, usando heurístico")
+                    analysis = analyze_video(transcript, topics, raw_video)
+                    video_metadata.nichos = analysis["nichos"]
+                    video_metadata.tags_emotional = analysis["tags_emotional"]
+                    video_metadata.frameworks_virales = analysis["frameworks_virales"]
+                    video_metadata.principios_nicho = analysis["principios_nicho"]
+
+                # Guardar en DB (pasó filtros + transcript + clasificado por LLM)
+                saved = save_to_db(video_metadata, db_conn)
+                videos_passed.append(saved)
+                passed_filters += 1
 
             except QualityFilterError:
-                # Video no pasó filtros - OK, continuar
+                # Video no pasó filtros - OK, NO gastar Supadata
                 failed += 1
                 continue
 
