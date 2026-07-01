@@ -3,3 +3,20 @@
 # backups del hook verify-before-write
 .bak/
 .claude/.*-count
+
+# Secrets y credenciales (NUNCA commitear)
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Scripts de debug/scratch (temporales)
+debug_*.py
+test_etl_manual.py
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/

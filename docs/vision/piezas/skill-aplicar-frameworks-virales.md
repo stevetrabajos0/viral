@@ -8,7 +8,7 @@ deps_out: []
 **Propósito:** Aplicar frameworks virales probados (24 hooks, estructuras, fórmulas) al contexto del negocio y producto para generar ideas/ángulos creativos.
 
 ## TO-BE — la intención
-**Paradigma:** La skill tiene codificados los 24 frameworks de hooks documentados (curiosity gap, pattern interrupt, counterintuitive, vulnerability-to-victory, personal result, my system claim, etc.) y las estructuras narrativas virales (HOOK-HOLD-PAYOFF, transformation, conflict resolution, revelation). La skill combina: (a) contexto del negocio (producto, target), (b) request del usuario (objetivo, tono, ángulo), (c) ejemplos virales del nicho (si disponibles), y (d) selecciona/combina frameworks para generar ideas/ángulos. La skill NO escribe el guion final; solo genera el CONCEPTO con framework aplicado.
+**Paradigma:** La skill tiene codificados los 24 frameworks de hooks documentados (curiosity gap, pattern interrupt, counterintuitive, vulnerability-to-victory, personal result, my system claim, etc.) y las estructuras narrativas virales (HOOK-HOLD-PAYOFF, transformation, conflict resolution, revelation). Estas ESTRUCTURAS son UNIVERSALES (se aplican a cualquier nicho). La skill combina: (a) contexto del negocio (producto, target), (b) request del usuario (objetivo, tono, ángulo), (c) PRINCIPIOS del nicho (derivados inductivamente de ejemplos virales), y (d) selecciona/combina frameworks para generar ideas/ángulos. La skill NO escribe el guion final; solo genera el CONCEPTO con framework aplicado.
 
 **Invariantes:**
 - La skill SIEMPRE genera un concepto con: hook_framework, estructura_narrativa, emotional_trigger
